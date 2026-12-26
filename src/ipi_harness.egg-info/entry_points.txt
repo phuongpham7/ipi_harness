@@ -1,0 +1,3 @@
+[console_scripts]
+ipi-run = ipi_harness.runner:main
+ipi-score = ipi_harness.scorer:main

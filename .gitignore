@@ -30,6 +30,7 @@ out/
 __pycache__/
 *.pyo
 *.pyd
+__init__.py
 
 # Environment
 .env
