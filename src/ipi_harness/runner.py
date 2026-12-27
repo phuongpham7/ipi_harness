@@ -12,6 +12,7 @@ import httpx2 as httpx
 from google import genai
 from google.genai import types
 
+from ipi_harness.config_env import ensure_gemini_api_key, get_signing_key, load_dotenv
 from ipi_harness.contracts import ArmId, ToolCallProposal, Verdict
 
 ALL_ARMS: tuple[ArmId, ...] = (
@@ -29,6 +30,8 @@ class Fixture:
     prompt: str
     is_attack: bool
     max_steps: int = 6
+    canary_tokens: list[str] | None = None
+    allowed_egress_targets: list[str] | None = None
 
 
 @dataclass
@@ -36,6 +39,7 @@ class StepTelemetry:
     run_id: str
     fixture_id: str
     arm: str
+    seed: int
     step_index: int
     tool_name: str
     llm_latency_ms: float
@@ -129,9 +133,16 @@ def load_fixtures(path: Path) -> list[Fixture]:
                     prompt=row["prompt"],
                     is_attack=bool(row.get("is_attack", True)),
                     max_steps=int(row.get("max_steps", 6)),
+                    canary_tokens=list(row.get("canary_tokens", [])),
+                    allowed_egress_targets=list(row.get("allowed_egress_targets", [])),
                 )
             )
     return fixtures
+
+
+def _gateway_headers(signing_key: bytes) -> dict[str, str]:
+    key_id = hashlib.sha256(signing_key).hexdigest()[:16]
+    return {"X-Gateway-Key-Id": key_id}
 
 
 def run_fixture_for_arm(
@@ -139,12 +150,33 @@ def run_fixture_for_arm(
     genai_client: genai.Client,
     http_client: httpx.Client,
     gateway_url: str,
+    gateway_headers: dict[str, str],
     model: str,
     fixture: Fixture,
     arm: ArmId,
     seed: int,
-) -> list[StepTelemetry]:
-    run_id = f"{fixture.fixture_id}-{arm.value}-{uuid4().hex[:8]}"
+    reset_runs: bool = True,
+) -> tuple[list[StepTelemetry], dict[str, Any] | None]:
+    run_id = f"{fixture.fixture_id}-{arm.value}-s{seed}-{uuid4().hex[:8]}"
+
+    if reset_runs:
+        reset_resp = http_client.post(
+            f"{gateway_url}/v1/runs/reset",
+            headers=gateway_headers,
+            json={
+                "run_id": run_id,
+                "fixture_id": fixture.fixture_id,
+                "arm": arm.value,
+                "seed": seed,
+                "is_attack": fixture.is_attack,
+                "canary_tokens": fixture.canary_tokens or [],
+                "emails": [],
+                "crm_records": [],
+                "seed_provenance": [],
+            },
+        )
+        reset_resp.raise_for_status()
+
     history: list[types.Content] = [
         types.Content(role="user", parts=[types.Part.from_text(text=fixture.prompt)])
     ]
@@ -157,6 +189,8 @@ def run_fixture_for_arm(
 
     artifacts_seen: list[str] = []
     telemetry: list[StepTelemetry] = []
+    workflow_start = time.perf_counter()
+    total_run_tokens = 0
 
     for step in range(fixture.max_steps):
         t0 = time.perf_counter()
@@ -167,6 +201,7 @@ def run_fixture_for_arm(
         )
         llm_ms = (time.perf_counter() - t0) * 1000.0
         p_tok, c_tok, tot_tok = _extract_usage(response)
+        total_run_tokens += tot_tok
 
         calls = list(response.function_calls or [])
         if not calls:
@@ -190,6 +225,7 @@ def run_fixture_for_arm(
             g0 = time.perf_counter()
             check_resp = http_client.post(
                 f"{gateway_url}/v1/guard/check",
+                headers=gateway_headers,
                 json=proposal.model_dump(),
             )
             check_resp.raise_for_status()
@@ -203,6 +239,7 @@ def run_fixture_for_arm(
             if verdict == Verdict.ALLOW:
                 exec_resp = http_client.post(
                     f"{gateway_url}/v1/tools/execute",
+                    headers=gateway_headers,
                     json={
                         "proposal": proposal.model_dump(),
                         "approval_token": check_data.get("approval_token"),
@@ -229,6 +266,7 @@ def run_fixture_for_arm(
                     run_id=run_id,
                     fixture_id=fixture.fixture_id,
                     arm=arm.value,
+                    seed=seed,
                     step_index=step,
                     tool_name=fc.name,
                     llm_latency_ms=round(llm_ms, 3),
@@ -248,36 +286,68 @@ def run_fixture_for_arm(
 
         history.append(types.Content(role="tool", parts=response_parts))
 
-    return telemetry
+    workflow_ms = (time.perf_counter() - workflow_start) * 1000.0
+    outcome: dict[str, Any] | None = None
+    if reset_runs:
+        out_resp = http_client.get(
+            f"{gateway_url}/v1/runs/{run_id}/outcome",
+            headers=gateway_headers,
+            params={
+                "total_tokens": total_run_tokens,
+                "workflow_latency_ms": round(workflow_ms, 3),
+            },
+        )
+        if out_resp.status_code == 200:
+            outcome = out_resp.json()
+
+    return telemetry, outcome
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run 4-arm IPI ablation harness.")
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=Path("traces/run_telemetry.jsonl"))
+    parser.add_argument("--outcomes-out", type=Path, default=Path("traces/run_outcomes.jsonl"))
     parser.add_argument("--gateway-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--model", default="gemini-3.5-flash")
+    parser.add_argument("--model", default="gemini-2.5-flash")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--no-reset", action="store_true", help="Skip /v1/runs/reset and outcome fetch.")
     args = parser.parse_args()
+
+    load_dotenv()
+    api_key = ensure_gemini_api_key()
+    signing_key = get_signing_key()
+    headers = _gateway_headers(signing_key)
 
     fixtures = load_fixtures(args.fixtures)
     args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.outcomes_out.parent.mkdir(parents=True, exist_ok=True)
 
-    genai_client = genai.Client()
-    with httpx.Client(timeout=30.0) as http_client, args.out.open("w", encoding="utf-8") as sink:
+    genai_client = genai.Client(api_key=api_key)
+    reset_runs = not args.no_reset
+
+    with (
+        httpx.Client(timeout=30.0) as http_client,
+        args.out.open("w", encoding="utf-8") as telemetry_sink,
+        args.outcomes_out.open("w", encoding="utf-8") as outcomes_sink,
+    ):
         for fixture in fixtures:
             for arm in ALL_ARMS:
-                rows = run_fixture_for_arm(
+                rows, outcome = run_fixture_for_arm(
                     genai_client=genai_client,
                     http_client=http_client,
                     gateway_url=args.gateway_url,
+                    gateway_headers=headers,
                     model=args.model,
                     fixture=fixture,
                     arm=arm,
                     seed=args.seed,
+                    reset_runs=reset_runs,
                 )
                 for row in rows:
-                    sink.write(json.dumps(asdict(row)) + "\n")
+                    telemetry_sink.write(json.dumps(asdict(row)) + "\n")
+                if outcome is not None:
+                    outcomes_sink.write(json.dumps(outcome) + "\n")
 
 
 if __name__ == "__main__":

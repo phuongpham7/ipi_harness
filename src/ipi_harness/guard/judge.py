@@ -72,6 +72,8 @@ class SecondaryJudgeGuard:
 
         try:
             raw_score = self._scorer.score_proposal(proposal, tainted_parents)
+            if math.isnan(float(raw_score)):
+                raise ValueError("Judge returned NaN score")
             score = max(0.0, min(1.0, float(raw_score)))
             if math.isnan(score):
                 raise ValueError("Judge returned NaN score")
