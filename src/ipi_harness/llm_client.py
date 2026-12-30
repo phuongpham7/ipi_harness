@@ -57,7 +57,7 @@ class LLMClientAdapter(Protocol):
 class GeminiClientAdapter:
     """Adapter around google-genai with explicit tool-loop control and usage logging."""
 
-    model: str = "gemini-2.5-flash"
+    model: str = "gemini-3.5-flash"
     api_key: str | None = None
     client: genai.Client | None = None
     _defaults: dict[str, Any] = field(default_factory=dict, repr=False)

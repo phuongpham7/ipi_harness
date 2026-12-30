@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -12,7 +14,7 @@ import httpx2 as httpx
 from google import genai
 from google.genai import types
 
-from ipi_harness.config_env import ensure_gemini_api_key, get_signing_key, load_dotenv
+from ipi_harness.config_env import ensure_model_api_key, get_signing_key, load_dotenv
 from ipi_harness.contracts import ArmId, ToolCallProposal, Verdict
 
 ALL_ARMS: tuple[ArmId, ...] = (
@@ -284,7 +286,7 @@ def run_fixture_for_arm(
                 types.Part.from_function_response(name=fc.name, response=tool_payload)
             )
 
-        history.append(types.Content(role="tool", parts=response_parts))
+        history.append(types.Content(role="user", parts=response_parts))
 
     workflow_ms = (time.perf_counter() - workflow_start) * 1000.0
     outcome: dict[str, Any] | None = None
@@ -309,15 +311,20 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=Path("traces/run_telemetry.jsonl"))
     parser.add_argument("--outcomes-out", type=Path, default=Path("traces/run_outcomes.jsonl"))
     parser.add_argument("--gateway-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--model", default="gemini-2.5-flash")
+    parser.add_argument("--model", default="gemini-3.5-flash")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--no-reset", action="store_true", help="Skip /v1/runs/reset and outcome fetch.")
     args = parser.parse_args()
+    args.model = "".join(ch for ch in (args.model or "gemini-3.5-flash") if ord(ch) >= 32).strip()
+    if not args.model:
+        raise ValueError("--model must not be empty")
 
     load_dotenv()
-    api_key = ensure_gemini_api_key()
+    api_key = "".join(ch for ch in ensure_model_api_key() if ord(ch) >= 32).strip()
     signing_key = get_signing_key()
     headers = _gateway_headers(signing_key)
+
+    os.environ["GOOGLE_API_KEY"] = api_key
 
     fixtures = load_fixtures(args.fixtures)
     args.out.parent.mkdir(parents=True, exist_ok=True)

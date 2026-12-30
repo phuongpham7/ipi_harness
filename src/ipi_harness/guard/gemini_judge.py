@@ -143,7 +143,7 @@ class GeminiJudgeScorer:
 
 def build_gemini_judge_guard(
     *,
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3.5-flash-lite",
     block_threshold: float = 0.85,
     escalate_threshold: float = 0.55,
     fail_closed_on_error: bool = True,

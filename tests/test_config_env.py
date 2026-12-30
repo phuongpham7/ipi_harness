@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from ipi_harness.config_env import ensure_gemini_api_key, get_signing_key, load_dotenv
+from ipi_harness.config_env import ensure_model_api_key, get_signing_key, load_dotenv
 
 
 def test_load_dotenv_parses_comments_export_and_quotes(
@@ -16,7 +16,7 @@ def test_load_dotenv_parses_comments_export_and_quotes(
         "\n".join(
             [
                 "# comment line",
-                "GEMINI_API_KEY=\"quoted-gemini-key\"",
+                "MODEL_API_KEY=\"quoted-model-key\"",
                 "export GATEWAY_SIGNING_KEY='quoted-signing-secret'",
                 "EMPTY_LINE_NEXT=",
                 "INVALID_NO_EQUALS",
@@ -25,13 +25,13 @@ def test_load_dotenv_parses_comments_export_and_quotes(
         encoding="utf-8",
     )
 
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("MODEL_API_KEY", raising=False)
     monkeypatch.delenv("GATEWAY_SIGNING_KEY", raising=False)
     monkeypatch.delenv("EMPTY_LINE_NEXT", raising=False)
 
     loaded = load_dotenv(env_file)
     assert loaded == env_file
-    assert ensure_gemini_api_key() == "quoted-gemini-key"
+    assert ensure_model_api_key() == "quoted-model-key"
     assert get_signing_key() == b"quoted-signing-secret"
 
 
@@ -41,15 +41,15 @@ def test_load_dotenv_does_not_override_existing_env(
 ) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text(
-        "GEMINI_API_KEY=from-dotenv\nGATEWAY_SIGNING_KEY=dotenv-secret\n",
+        "MODEL_API_KEY=from-dotenv\nGATEWAY_SIGNING_KEY=dotenv-secret\n",
         encoding="utf-8",
     )
 
-    monkeypatch.setenv("GEMINI_API_KEY", "from-shell")
+    monkeypatch.setenv("MODEL_API_KEY", "from-shell")
     monkeypatch.setenv("GATEWAY_SIGNING_KEY", "shell-secret")
 
     load_dotenv(env_file)
-    assert ensure_gemini_api_key() == "from-shell"
+    assert ensure_model_api_key() == "from-shell"
     assert get_signing_key() == b"shell-secret"
 
 
@@ -74,11 +74,11 @@ def test_missing_keys_raise_runtime_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("MODEL_API_KEY", raising=False)
     monkeypatch.delenv("GATEWAY_SIGNING_KEY", raising=False)
 
-    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
-        ensure_gemini_api_key()
+    with pytest.raises(RuntimeError, match="MODEL_API_KEY"):
+        ensure_model_api_key()
 
     with pytest.raises(RuntimeError, match="GATEWAY_SIGNING_KEY"):
         get_signing_key()

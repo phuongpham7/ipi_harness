@@ -148,8 +148,8 @@ def _aggregate_verdict(decisions: list[GuardDecision]) -> Verdict:
 
 
 def default_state_factory() -> GatewayState:
-    signing_key = os.environ.get("IPI_SIGNING_KEY") or secrets.token_hex(32)
-    token_ttl_s = float(os.environ.get("IPI_TOKEN_TTL_S", "300"))
+    signing_key = os.environ.get("GATEWAY_SIGNING_KEY") or secrets.token_hex(32)
+    token_ttl_s = float(os.environ.get("GATEWAY_TOKEN_TTL_S", "300"))
     return GatewayState(
         signing_key=signing_key.encode("utf-8"),
         token_ttl_s=token_ttl_s,

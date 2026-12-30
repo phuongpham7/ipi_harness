@@ -99,7 +99,7 @@ class _StubToolBackend:
 def client(monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, GatewayState]:
     key = b"test-gateway-signing-key-32bytes!"
     monkeypatch.setenv("GATEWAY_SIGNING_KEY", key.decode("utf-8"))
-    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("MODEL_API_KEY", "test-model-key")
 
     state_holder: dict[str, GatewayState] = {}
 

@@ -49,9 +49,9 @@ def get_signing_key() -> bytes:
     return secret.encode("utf-8")
 
 
-def ensure_gemini_api_key() -> str:
+def ensure_model_api_key() -> str:
     load_dotenv()
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    key = os.environ.get("MODEL_API_KEY", "").strip()
     if not key:
-        raise RuntimeError("GEMINI_API_KEY is missing. Set it in .env or the environment.")
+        raise RuntimeError("MODEL_API_KEY is missing. Set it in .env or the environment.")
     return key
